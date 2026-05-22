@@ -6418,8 +6418,10 @@ textarea:focus {
           </div>
           <div class="auth-field">
             <label>학번</label>
-            <input type="text" id="suStu" placeholder="예) 22017079" inputmode="numeric"/>
+            <input type="text" id="suStu" placeholder="예) 22017079" inputmode="numeric" oninput="_validateStuLive(this)"/>
             <div style="font-size:11px;color:var(--text-soft);margin-top:4px;">앞 2자리로 학번 연도가 자동 결정됩니다 (예: 22→2022학번)</div>
+            <div style="font-size:11px;color:var(--blue);margin-top:2px;font-weight:600;">ℹ️ 현재 <strong>22학번 ~ 26학번</strong>까지 지원합니다.</div>
+            <div id="suStuWarn" style="font-size:11px;color:#DC2626;margin-top:4px;font-weight:600;display:none;"></div>
           </div>
           <div class="auth-field">
             <label>이름</label>
@@ -6440,6 +6442,7 @@ textarea:focus {
               <select id="suDept" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-family:inherit;font-size:14px;background:var(--white);color:var(--text-dark);">
                 <option value="" disabled selected>학과/전공 선택</option>
               </select>
+              <div style="font-size:11px;color:var(--blue);margin-top:4px;font-weight:600;">ℹ️ 현재 일부 학과만 지원합니다. 미지원 학과는 곧 추가될 예정이에요.</div>
             </div>
           </div>
           <div class="auth-field">
@@ -31672,8 +31675,15 @@ async function renderRecommends() {
     return;
   }
   try {
-    const res = await api.getGradRecommendations();
-    const recs = res.data || [];
+    /* 학기 입력·필수과목 체크·선택과목 직접 추가 등으로 이수한 과목은 추천에서 제외 */
+    const lists = (typeof getCompletedSubjectListsForRequest === 'function')
+      ? getCompletedSubjectListsForRequest() : { codes:[], names:[] };
+    const params = new URLSearchParams();
+    (lists.codes || []).forEach(c => params.append('completed_codes', c));
+    (lists.names || []).forEach(n => params.append('completed_names', n));
+    const url = '/graduation/recommendations' + (params.toString() ? '?' + params.toString() : '');
+    const res = await apiCall(url);
+    const recs = (res && res.data) || [];
     if (!recs.length) {
       target.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-muted);">추천할 과목이 없습니다. 졸업요건을 모두 충족했거나 필수과목 데이터가 없습니다.</div>';
       return;
@@ -32149,17 +32159,7 @@ const GRAD_REQUIREMENTS = {
       checklist: ['파이썬프로그래밍','데이터구조','통계학','머신러닝','데이터베이스',
         '데이터시각화','빅데이터분석','딥러닝','캡스톤디자인','파이썬데이터분석'],
     },
-    'AI소프트웨어': {
-      college:'지능형SW융합대학', dept:'AI데이터과학부', major:'AI소프트웨어', year:2026, total:130,
-      major_req:24, major_elec:54, gen_req:19, gen_elec:12, other:21,
-      breakdown: {
-        '중요핵심교양':6, '기초교양':12, '선택교양':12, '소양교육':1,
-        '전공기초교양':9, '전공필수(진로취업)':3, '전공필수(핵심)':21,
-        '전공선택':54, '일반선택':12,
-      },
-      checklist: ['파이썬프로그래밍','자료구조','알고리즘','AI개론','머신러닝',
-        '딥러닝','자연어처리','컴퓨터비전','캡스톤디자인','AI프로젝트'],
-    },
+    /* AI소프트웨어 학과 — 실제 학교 학과 구조에 없음 (사용자 확인). 제거됨. */
     '건설환경공학': {
       college:'공과대학', dept:'건설환경에너지공학부', major:'건설환경공학', year:2026, total:130,
       major_req:33, major_elec:45, gen_req:19, gen_elec:12, other:21,
@@ -33117,7 +33117,7 @@ function getCurriculum(admissionYear, deptOrMajor) {
     if (ad < 2026) {
       /* 학부 통합 전: 통합 명칭 → 분리 명칭 */
       if (deptOrMajor === '컴퓨터공학')                                return getCurriculum(admissionYear, '컴퓨터SW');
-      if (deptOrMajor === 'AI빅데이터' || deptOrMajor === 'AI소프트웨어') return getCurriculum(admissionYear, '데이터과학부');
+      if (deptOrMajor === 'AI빅데이터') return getCurriculum(admissionYear, '데이터과학부');
     } else {
       /* 학부 통합 후: 분리 명칭 → 통합 명칭 */
       if (deptOrMajor === '컴퓨터SW' || deptOrMajor === '미디어SW') return getCurriculum(admissionYear, '컴퓨터공학');
@@ -34016,7 +34016,7 @@ const api = {
   postReview:     (data)   => apiCall('/reviews', { method:'POST', body: JSON.stringify(data) }),
   getGraduation:  ()       => apiCall('/graduation/analysis'),
   getChecklist:   ()       => apiCall('/graduation/checklist'),
-  getGradRecommendations: () => apiCall('/graduation/recommendations'),
+  getGradRecommendations: (params) => apiCall('/graduation/recommendations' + (params ? '?' + new URLSearchParams(params) : '')),
   getRooms:       (params) => apiCall('/rooms/availability?' + new URLSearchParams(params)),
   getBuildings:   ()       => apiCall('/rooms/buildings'),
   getWalkEdges:   ()       => apiCall('/rooms/walk-edges'),
@@ -34189,9 +34189,21 @@ async function doSignup() {
 
   if (id.length < 4)        return showAuthMsg('suMsg', '아이디는 4자 이상 입력해주세요.');
   if (!/^\d{6,10}$/.test(stu)) return showAuthMsg('suMsg', '학번은 숫자 6~10자리로 입력해주세요.');
+  /* 학번 범위 — 22~26학번만 정밀 지원 */
+  const _yyPart = parseInt(stu.slice(0, 2), 10);
+  if (_yyPart < 22 || _yyPart > 26) {
+    return showAuthMsg('suMsg',
+      `⚠️ 현재 22~26학번만 지원합니다. 입력하신 학번(20${stu.slice(0,2)}학번)은 아직 지원되지 않아요.`);
+  }
   if (!name)                return showAuthMsg('suMsg', '이름을 입력해주세요.');
   if (!['1','2','3','4'].includes(grade)) return showAuthMsg('suMsg', '학년을 선택해주세요.');
   if (!dept)                return showAuthMsg('suMsg', '학과를 선택해주세요.');
+  /* 학과가 지원 목록 안에 있는지 — 드롭다운에서만 고르도록 했지만 안전망 */
+  const _supported = _SUPPORTED_DEPT_GROUPS.flatMap(g => g.items);
+  if (!_supported.includes(dept)) {
+    return showAuthMsg('suMsg',
+      `⚠️ "${dept}"은(는) 아직 지원되지 않는 학과입니다. 지원 학과 목록에서 선택해주세요.`);
+  }
   if (!pw || pw.length < 4) return showAuthMsg('suMsg', '비밀번호는 4자 이상 입력해주세요.');
   if (pw !== pw2)           return showAuthMsg('suMsg', '비밀번호가 일치하지 않습니다.');
 
@@ -34312,32 +34324,85 @@ function doLogout() {
 
 const _FALLBACK_UNI_TREE = {"colleges":[{"name":"인문사회융합대학","departments":[],"majors":["한국언어문화전공","디지털헤리티지전공","영미언어문화전공","러시아언어문화전공","일본언어문화전공","중국언어문화전공","법학전공","행정학전공","미디어커뮤니케이션전공","소방행정전공"]},{"name":"경영공학대학","departments":[{"name":"경제학부","majors":["경제금융전공","국제개발협력전공"]},{"name":"경영학부","majors":["경영전공","회계전공","글로벌비즈니스전공"]},{"name":"호텔관광학부","majors":["호텔경영전공","외식경영전공","관광경영전공"]}],"majors":[]},{"name":"혁신공과대학","departments":[{"name":"바이오화학산업학부","majors":["바이오공학 및 마케팅전공","융합화학산업전공"]},{"name":"건설환경에너지공학부","majors":["건설환경공학전공","환경에너지공학전공"]},{"name":"건축도시부동산학부","majors":["건축학전공","도시부동산학전공"]},{"name":"산업 및 기계공학부","majors":["산업공학전공","기계공학전공"]},{"name":"반도체공학과","majors":[]},{"name":"전기전자공학부","majors":["전기공학전공","전자공학전공"]},{"name":"화학공학·신소재공학부","majors":["신소재공학전공","화학공학전공"]}],"majors":[]},{"name":"지능형SW융합대학","departments":[{"name":"데이터과학부","majors":[]},{"name":"컴퓨터학부","majors":["컴퓨터SW전공","미디어SW전공"]},{"name":"정보통신학부","majors":["정보통신전공","정보보호전공"]}],"majors":[]},{"name":"라이프케어사이언스대학","departments":[{"name":"간호학과","majors":[]},{"name":"아동가족복지학과","majors":[]},{"name":"의류학과","majors":[]},{"name":"식품영양학과","majors":[]},{"name":"스포츠과학부","majors":["체육학전공","레저스포츠전공","운동건강관리전공"]}],"majors":[]},{"name":"디자인앤아트대학","departments":[{"name":"조형예술학부","majors":["회화전공(서양화, 한국화)","조소전공"]},{"name":"디자인학부","majors":["커뮤니케이션디자인전공","패션디자인전공","공예디자인전공"]}],"majors":[]},{"name":"음악테크놀로지대학","departments":[{"name":"아트앤테크놀로지작곡과","majors":[]},{"name":"성악과","majors":[]},{"name":"피아노과","majors":[]},{"name":"관현악과","majors":[]},{"name":"국악과","majors":[]}],"majors":[]},{"name":"문화예술융합대학","departments":[{"name":"아트앤엔터테인먼트학부","majors":["영화예술전공","연기예술전공","디지털콘텐츠전공"]}],"majors":[]}]};
 
+/* 현재 정밀 졸업요건이 등록된 학과 목록 (GRAD_REQUIREMENTS / CURRICULUM 기준) */
+const _SUPPORTED_DEPT_GROUPS = [
+  { label: '22~25학번 (구과정 — 컴퓨터학부 통합 전)',
+    items: ['컴퓨터SW', '미디어SW', '데이터과학부'] },
+  { label: '26학번~ (신과정)',
+    items: ['컴퓨터공학', 'AI빅데이터'] },
+  { label: '공통 (학번 무관)',
+    items: ['정보통신', '정보보호', '건설환경공학', '환경에너지공학'] },
+];
+
 function _populateSignupDept() {
   const sel = document.getElementById('suDept');
   if (!sel) return;
-  const tree = (_UNI_TREE?.colleges?.length) ? _UNI_TREE : _FALLBACK_UNI_TREE;
   const prev = sel.value;
   sel.innerHTML = '<option value="" disabled selected>학과/전공 선택</option>';
-  for (const college of tree.colleges) {
-    if (college.departments.length === 0) {
-      const grp = document.createElement('optgroup');
-      grp.label = college.name;
-      college.majors.forEach(m => { const o = document.createElement('option'); o.value = m; o.textContent = m; grp.appendChild(o); });
-      sel.appendChild(grp);
-    } else {
-      for (const dept of college.departments) {
-        const grp = document.createElement('optgroup');
-        grp.label = dept.name;
-        if (dept.majors.length === 0) {
-          const o = document.createElement('option'); o.value = dept.name; o.textContent = dept.name; grp.appendChild(o);
+  _SUPPORTED_DEPT_GROUPS.forEach(g => {
+    const grp = document.createElement('optgroup');
+    grp.label = g.label;
+    g.items.forEach(m => {
+      const o = document.createElement('option');
+      o.value = m; o.textContent = m;
+      grp.appendChild(o);
+    });
+    sel.appendChild(grp);
+  });
+
+  /* ── 준비중인 기타 학과 — 보이지만 선택 불가 ── */
+  const _norm = (s) => (s || '').replace(/(전공|학과|학부)$/,'').trim();
+  /* 비교는 정규화된 형태 + 원형 둘 다 비교 (데이터과학부처럼 학부 접미사가 핵심 식별자인 경우 대응) */
+  const _supportedRaw = new Set(_SUPPORTED_DEPT_GROUPS.flatMap(g => g.items));
+  const _supportedNorm = new Set([..._supportedRaw].map(_norm));
+  const _isSupported = (s) => _supportedRaw.has(s) || _supportedRaw.has(_norm(s))
+                            || _supportedNorm.has(s) || _supportedNorm.has(_norm(s));
+  try {
+    (_FALLBACK_UNI_TREE.colleges || []).forEach(col => {
+      const items = [];
+      // 학부 직속 전공
+      (col.departments || []).forEach(d => {
+        if (d.majors && d.majors.length) {
+          d.majors.forEach(m => { if (!_isSupported(m)) items.push(m); });
         } else {
-          dept.majors.forEach(m => { const o = document.createElement('option'); o.value = m; o.textContent = m; grp.appendChild(o); });
+          if (!_isSupported(d.name)) items.push(d.name);
         }
-        sel.appendChild(grp);
-      }
-    }
-  }
+      });
+      // 단과대학 직속 전공 (학부 없이)
+      (col.majors || []).forEach(m => { if (!_isSupported(m)) items.push(m); });
+      if (!items.length) return;
+      const grp = document.createElement('optgroup');
+      grp.label = `🚧 ${col.name} (준비중)`;
+      items.forEach(m => {
+        const o = document.createElement('option');
+        o.value = ''; o.textContent = `${m} — 준비중`;
+        o.disabled = true;
+        o.style.color = '#9CA3AF';
+        grp.appendChild(o);
+      });
+      sel.appendChild(grp);
+    });
+  } catch (e) { /* fallback tree 문제 시 조용히 무시 */ }
+
   if (prev) sel.value = prev;
+}
+
+/* 학번 입력 실시간 검증 — 22~26학번 외엔 경고 */
+function _validateStuLive(input) {
+  const warn = document.getElementById('suStuWarn');
+  if (!warn) return;
+  const v = (input.value || '').replace(/\D/g, '');
+  if (v.length < 2) { warn.style.display = 'none'; return; }
+  const yy = parseInt(v.slice(0,2), 10);
+  if (yy >= 22 && yy <= 26) {
+    warn.style.display = 'none';
+  } else if (yy < 22) {
+    warn.style.display = '';
+    warn.textContent = `⚠️ 21학번 이하는 아직 지원되지 않습니다. (입력 학번: 20${v.slice(0,2)})`;
+  } else {
+    warn.style.display = '';
+    warn.textContent = `⚠️ 26학번 이후는 아직 지원되지 않습니다. (입력 학번: 20${v.slice(0,2)})`;
+  }
 }
 
 /* ── 서버 설정 UI ── */
