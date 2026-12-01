@@ -6391,6 +6391,10 @@ textarea:focus {
 
         <!-- LOGIN -->
         <div id="loginPanel">
+          <!-- 포트폴리오 데모 주소에서만 보인다(아래 데모 로그인 스크립트) -->
+          <div id="demoLoginNotice" style="display:none;border-radius:10px;padding:10px 14px;font-size:13px;line-height:1.5;margin-bottom:14px;text-align:center;background:#EFF6FF;border:1px solid #BFDBFE;color:#1E40AF;">
+            데모 페이지라 아이디와 비밀번호를 미리 넣어 두었습니다. 로그인 버튼만 누르면 바로 들어갈 수 있습니다.
+          </div>
           <div class="auth-title">다시 만나서 반가워요 👋</div>
           <div class="auth-sub">아이디와 비밀번호로 로그인하세요</div>
           <div class="auth-field">
@@ -36028,5 +36032,24 @@ function finishOnboarding() {
 
 <!-- 다크모드 제거됨 — 라이트 모드 고정 -->
 
+<script>
+/* 포트폴리오 데모 주소(*.2jang.dev, *.pages.dev)에서는 데모 계정을 로그인 칸에 미리 넣고 안내 문구를 보인다.
+   로그인 버튼만 누르면 들어갈 수 있다. 다른 주소(로컬 개발 등)에서는 아무것도 하지 않는다. */
+(function () {
+  var DEMO_HOSTS = /(^|\.)2jang\.dev$|\.pages\.dev$/;
+  if (!DEMO_HOSTS.test(location.hostname)) return;
+  var DEMO_ACCOUNT = { id: 'demo', password: 'demo1234' };
+  function fillDemoLogin() {
+    var id = document.getElementById('loginId');
+    var pw = document.getElementById('loginPw');
+    var notice = document.getElementById('demoLoginNotice');
+    if (id && !id.value) id.value = DEMO_ACCOUNT.id;
+    if (pw && !pw.value) pw.value = DEMO_ACCOUNT.password;
+    if (notice) notice.style.display = '';
+  }
+  fillDemoLogin();
+  window.addEventListener('hashchange', function () { if (location.hash === '#/auth') fillDemoLogin(); });
+})();
+</script>
 </body>
 </html>
