@@ -3,6 +3,8 @@
 수원대학교 학생을 위한 시간표 자동 생성·졸업요건 분석·학사 관리 통합 SPA.  
 **단일 HTML 파일**로 동작하며, 별도 빌드/번들러 없이 브라우저에서 바로 실행됩니다.
 
+📖 **문서** — [docs/](docs/) · [작업 기록](docs/PHASE.md)
+
 ---
 
 ## 배포
@@ -41,6 +43,7 @@ GitHub Pages: **https://usw-scytale.github.io/timetable-frontend/**
 ```
 timetable-frontend/
 ├── index.html    ← 메인 앱 (CSS + JS + HTML 단일 파일 SPA)
+├── docs/         ← 문서
 └── README.md
 ```
 

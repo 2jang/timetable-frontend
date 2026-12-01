@@ -5792,6 +5792,41 @@ footer {
 }
 </style>
 
+  <style id="suwonmate-sync-badge">
+  /* 연결 모드 배지 — 서버 저장 여부를 사용자가 구분할 수 있게 한다 */
+  .sync-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 4px 10px;
+    font-size: 12px; font-weight: 600; line-height: 1.4;
+    border-radius: 999px; cursor: help; white-space: nowrap;
+  }
+  .sync-badge::before {
+    content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+  }
+  /* 추천 진단 — 조건 미달 사유 + 사용자가 고르는 완화 버튼 */
+  .rec-diag { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 16px; }
+  .rec-diag-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 12px 14px; border-radius: 14px;
+    background: #fef3c7; color: #854d0e; font-size: 13px; line-height: 1.5;
+  }
+  .rec-diag-msg { flex: 1 1 240px; }
+  .rec-diag-btn {
+    flex: 0 0 auto; padding: 7px 14px; border: 0; border-radius: 999px; cursor: pointer;
+    background: #854d0e; color: #fff; font-size: 12px; font-weight: 700; font-family: inherit;
+  }
+  .rec-diag-btn:hover { opacity: .88; }
+  [data-theme="dark"] .rec-diag-item { background: rgba(234,179,8,.16); color: #facc15; }
+  [data-theme="dark"] .rec-diag-btn  { background: #facc15; color: #1c1917; }
+
+  .sync-badge.ok    { background: #e8f5ec; color: #15803d; }
+  .sync-badge.local { background: #fef3c7; color: #a16207; }
+  .sync-badge.err   { background: #fee2e2; color: #b91c1c; }
+  [data-theme="dark"] .sync-badge.ok    { background: rgba(34,197,94,.16);  color: #4ade80; }
+  [data-theme="dark"] .sync-badge.local { background: rgba(234,179,8,.16);  color: #facc15; }
+  [data-theme="dark"] .sync-badge.err   { background: rgba(239,68,68,.16);  color: #f87171; }
+  </style>
+
   <style id="suwonmate-motion-ui">
 /* =====================================================================
    SUWONMATE MOTION UI ADD-ON
@@ -7506,6 +7541,7 @@ textarea:focus {
     <div>
       <div class="sb-label">졸업요건 분석</div>
       <div class="sb-student">로딩 중...</div>
+      <div class="sync-badge local" title="이 기기에만 저장됩니다.">로컬 데모 모드</div>
       <div class="sb-overall-bar-wrap">
         <div class="sb-overall-bar" id="overallBar"></div>
       </div>
@@ -30072,22 +30108,94 @@ setInterval(() => { updateHero(); }, 30000);
 
 
 /* FIX 3: 졸업요건 페이지 진입 시 서버에서 이수과목 동기화 */
+/* ────────────────────────────────────────────────────────
+   이수 이력 동기화 — 충돌 정책
+
+   로그인 상태에서는 **서버가 기준**이다.
+     · 서버에 값이 있으면        → 로컬을 서버 값으로 덮어쓴다
+     · 서버가 비어 있고 로컬에만 있으면 → 로컬을 1회 올린다 (최초 이관)
+     · 이후 로컬 수정은 즉시 PUT (write-through), 실패 시 dirty 로 표시하고
+       다음 로드에서 재시도한다
+   이 규칙 덕분에 다른 기기에서 로그인해도 같은 이력이 재현된다.
+─────────────────────────────────────────────────────── */
+const SYNC_DIRTY_KEY = 'sw_completed_dirty_v1';
+
+function _isServerMode() {
+  const t = (typeof getToken === 'function') ? getToken() : null;
+  return !!t && !t.startsWith('offline-');
+}
+
 async function syncCompletedCoursesFromServer() {
-  if (typeof getToken !== 'function' || !getToken()) return;
+  if (!_isServerMode()) { setSyncBadge('local'); return; }
   try {
-    const r = await fetch(getBaseUrl() + '/v1/user/completed-courses', {
-      headers: { 'Authorization': 'Bearer ' + getToken() }
-    });
-    if (!r.ok) return;
-    const data = await r.json();
-    const codes = data.codes || [];
-    if (codes.length > 0) {
-      try { localStorage.setItem(COMPLETED_COURSES_KEY, JSON.stringify(codes)); } catch(e) {}
-      if (typeof swAggregateAndRefresh === 'function') {
-        try { swAggregateAndRefresh(); } catch(_) {}
-      }
+    const res = await api.getCompletedCourses();
+    const serverCodes = (res?.data?.codes) || [];
+    let localCodes = [];
+    try { localCodes = JSON.parse(localStorage.getItem(COMPLETED_COURSES_KEY) || '[]'); } catch(e) {}
+
+    if (serverCodes.length > 0) {
+      /* 서버 우선 — 로컬을 덮어쓴다 */
+      try { localStorage.setItem(COMPLETED_COURSES_KEY, JSON.stringify(serverCodes)); } catch(e) {}
+    } else if (localCodes.length > 0) {
+      /* 최초 이관 — 로컬에만 있던 값을 서버로 올린다 */
+      await api.putCompletedCourses({ codes: localCodes });
     }
-  } catch(e) {}
+    try { localStorage.removeItem(SYNC_DIRTY_KEY); } catch(e) {}
+    setSyncBadge('synced');
+
+    if (typeof swAggregateAndRefresh === 'function') {
+      try { swAggregateAndRefresh(); } catch(_) {}
+    }
+  } catch(e) {
+    console.warn('[sync] 이수 이력 서버 동기화 실패:', e.message);
+    setSyncBadge('error');
+  }
+}
+
+/* 학기별 수강 이력도 같은 정책으로 동기화 */
+async function syncGradeHistoryFromServer() {
+  if (!_isServerMode()) return;
+  try {
+    const res = await api.getGradeHistory();
+    const semesters = (res?.data?.semesters) || [];
+    const local = (typeof swGetGradeHistory === 'function') ? swGetGradeHistory() : {};
+
+    if (semesters.length > 0) {
+      const obj = {};
+      semesters.forEach(s => { obj[s.semKey] = s.courses || []; });
+      /* 서버 값을 내려받아 쓰는 것이므로 되밀어 올리지 않는다 */
+      _suppressGradeHistoryPush = true;
+      try {
+        if (typeof swSaveGradeHistory === 'function') swSaveGradeHistory(obj);
+      } finally {
+        _suppressGradeHistoryPush = false;
+      }
+    } else if (Object.keys(local).length > 0) {
+      await api.putGradeHistory({
+        semesters: Object.entries(local).map(([semKey, courses]) => ({ semKey, courses: courses || [] })),
+      });
+    }
+    if (typeof swAggregateAndRefresh === 'function') {
+      try { swAggregateAndRefresh(); } catch(_) {}
+    }
+  } catch(e) {
+    console.warn('[sync] 수강 이력 서버 동기화 실패:', e.message);
+  }
+}
+
+/* 로컬 수정을 서버로 밀어 올린다 (write-through) */
+async function pushGradeHistoryToServer() {
+  if (!_isServerMode()) return;
+  try {
+    const local = (typeof swGetGradeHistory === 'function') ? swGetGradeHistory() : {};
+    await api.putGradeHistory({
+      semesters: Object.entries(local).map(([semKey, courses]) => ({ semKey, courses: courses || [] })),
+    });
+    setSyncBadge('synced');
+  } catch(e) {
+    console.warn('[sync] 수강 이력 업로드 실패:', e.message);
+    setSyncBadge('error');
+  }
 }
 /* ====== route-graduation script ====== */
 /* ─ localStorage에서 학생 정보 읽기 ─ */
@@ -30265,8 +30373,15 @@ function swGetGradeHistory() {
     return JSON.parse(raw || '{}');
   } catch(e) { return {}; }
 }
+/* 서버에서 내려받아 쓰는 중에는 되밀어 올리지 않도록 하는 가드 */
+let _suppressGradeHistoryPush = false;
+
 function swSaveGradeHistory(h) {
   try { localStorage.setItem(GRADE_HISTORY_KEY(), JSON.stringify(h)); } catch(e) {}
+  /* 사용자가 편집한 경우에만 서버로 write-through */
+  if (!_suppressGradeHistoryPush && typeof pushGradeHistoryToServer === 'function') {
+    pushGradeHistoryToServer();
+  }
 }
 
 /* 학수번호 → 카테고리 분류 (현재 사용자 학번-전공 기준) */
@@ -31160,7 +31275,11 @@ function swAggregateAndRefresh() {
 /* doLogin 직후 자동 갱신 + 졸업 페이지 진입 시 자동 갱신 — 별도 hook */
 window.addEventListener('hashchange', () => {
   if (location.hash === '#/graduation') {
-    syncCompletedCoursesFromServer().then(() => {
+    /* 두 원본(체크리스트 / 학기별 이력)을 모두 서버와 맞춘 뒤 집계 */
+    Promise.all([
+      syncCompletedCoursesFromServer(),
+      syncGradeHistoryFromServer(),
+    ]).then(() => {
       try { swAggregateAndRefresh(); } catch(_) {}
     });
     setTimeout(() => {
@@ -31451,7 +31570,7 @@ const CHECKLIST = [
   ]},
 ];
 
-/* RECOMMENDS 상수 삭제 — GET /v1/graduation/recommendations API로 대체 */
+/* RECOMMENDS 상수 삭제 — GET /graduation/recommendations API로 대체 */
 
 /* ─ 도넛 차트 ─ */
 function donut(pct, color) {
@@ -32062,6 +32181,19 @@ window._refreshResult = async function() {
         ? getCompletedSubjectListsForRequest() : { codes:[], names:[] };
       const _unmetAreas = (typeof getUnmetBalanceAreas === 'function')
         ? getUnmetBalanceAreas() : [];
+      window.__lastRecommendReq = {
+        start_hour:       startTimeHour,
+        time_preference:  timePref,
+        free_days:        freeDays,
+        target_credits:   targetCredits,
+        plan_period:      'single',
+        interests,
+        plan_count:       planCount,
+        gap_preference:   gapPref,
+        completed_subject_codes: _comp.codes,
+        completed_course_names:  _comp.names,
+        unmet_balance_areas:     _unmetAreas,
+      };
       const res = await api.recommend({
         start_hour:       startTimeHour,
         time_preference:  timePref,
@@ -32081,20 +32213,12 @@ window._refreshResult = async function() {
       window.__lastRecId = (res.data && res.data.recommendation_id) || null;
       PLANS = apiPlans.map(_apiPlanToLocal);
 
-      /* 조건이 너무 제한적이면 완화해서 재시도 */
-      if (!PLANS.length || PLANS.every(p => !p.courses.length)) {
-        const res2 = await api.recommend({
-          start_hour:9, time_preference:'any', free_days:[], target_credits:targetCredits,
-          plan_period:'single', interests:[], plan_count:planCount, gap_preference:gapPref,
-          completed_subject_codes: _comp.codes, completed_course_names: _comp.names,
-          unmet_balance_areas: _unmetAreas,
-        });
-        const plans2 = (res2.data && res2.data.plans) ? res2.data.plans : [];
-        if (plans2.length) {
-          window.__lastRecId = (res2.data && res2.data.recommendation_id) || null;
-          PLANS = plans2.map(_apiPlanToLocal);
-        }
-      }
+      /* 조건이 부족해도 여기서 임의로 완화해 재요청하지 않는다.
+         사용자가 건 조건(공강 요일·시간대)을 몰래 무시하면, 화면에 나온 결과가
+         무엇을 지킨 것인지 알 수 없게 된다. 서버가 돌려준 원인을 그대로 보여주고
+         완화 여부는 사용자가 버튼으로 고르게 한다. */
+      window.__lastDiagnostics = (res.data && res.data.diagnostics) || null;
+      renderRecommendDiagnostics(window.__lastDiagnostics);
 
       /* 여전히 비어있으면 빈 상태 */
       while (PLANS.length < 3) {
@@ -33166,18 +33290,28 @@ function getCompletedCourseCodes() {
   catch(e) { return new Set(); }
 }
 function setCompletedCourseCodes(set) {
-  /* FIX 3: localStorage + 서버 API 이중 저장 */
-  try { localStorage.setItem(COMPLETED_COURSES_KEY, JSON.stringify([...set])); } catch(e) {}
-  if (typeof getToken === 'function' && getToken()) {
-    fetch(getBaseUrl() + '/v1/user/completed-courses', {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + getToken()
-      },
-      body: JSON.stringify({ codes: [...set] })
-    }).catch(() => {});
-  }
+  const codes = [...set];
+  /* 로컬 먼저 저장 — UI 반응성 유지 */
+  try { localStorage.setItem(COMPLETED_COURSES_KEY, JSON.stringify(codes)); } catch(e) {}
+
+  if (!_isServerMode()) { setSyncBadge('local'); return; }
+
+  /* write-through — 실패하면 dirty 로 표시해 다음 로드에서 재시도 */
+  try { localStorage.setItem(SYNC_DIRTY_KEY, '1'); } catch(e) {}
+  api.putCompletedCourses({ codes })
+    .then(res => {
+      try { localStorage.removeItem(SYNC_DIRTY_KEY); } catch(e) {}
+      const st = res?.data?.stats;
+      if (st && st.unresolved > 0) {
+        console.info(`[sync] ${st.unresolved}개 항목은 강의 DB에서 찾지 못해 학점 집계에서 제외됨:`,
+                     st.unresolved_tokens);
+      }
+      setSyncBadge('synced');
+    })
+    .catch(e => {
+      console.warn('[sync] 이수 과목 저장 실패 — 로컬에만 반영됨:', e.message);
+      setSyncBadge('error');
+    });
 }
 function toggleCompletedCourse(code) {
   const s = getCompletedCourseCodes();
@@ -33779,7 +33913,7 @@ function getGradReqByStudent(admissionYear, deptOrMajor) {
   return null;
 }
 
-/* DEPT_GRAD_DATA 삭제 — GET /v1/graduation/analysis API로 대체 */
+/* DEPT_GRAD_DATA 삭제 — GET /graduation/analysis API로 대체 */
 
 /* GRADUATION: re-render banner with latest student info */
 window._refreshGraduation = async function() {
@@ -34026,7 +34160,103 @@ const api = {
   getWalkEdges:   ()       => apiCall('/rooms/walk-edges'),
   getDepartments: ()       => apiCall('/departments'),
   getDepartmentsTree: ()   => apiCall('/departments/tree'),
+  /* 이수 이력 동기화 — 서버 course_history 의 입력 경로 */
+  getCompletedCourses: ()  => apiCall('/students/me/completed-courses'),
+  putCompletedCourses: (d) => apiCall('/students/me/completed-courses', { method:'PUT', body: JSON.stringify(d) }),
+  getGradeHistory:     ()  => apiCall('/students/me/grade-history'),
+  putGradeHistory:     (d) => apiCall('/students/me/grade-history', { method:'PUT', body: JSON.stringify(d) }),
 };
+
+/* ────────────────────────────────────────────────────────
+   추천 진단 표시
+
+   서버가 조건을 임의로 완화하지 않는 대신, 왜 부족한지를 돌려준다.
+   여기서는 그 이유를 그대로 보여주고 "범위를 넓혀 다시 받기"를
+   사용자가 버튼으로 선택하게 한다.
+─────────────────────────────────────────────────────── */
+function renderRecommendDiagnostics(diag) {
+  const host = document.querySelector('.route-result .content') || document.querySelector('.route-result');
+  if (!host) return;
+
+  let box = document.getElementById('recDiagBox');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'recDiagBox';
+    box.className = 'rec-diag';
+    const anchor = host.querySelector('.main-layout');
+    if (anchor) host.insertBefore(box, anchor);
+    else host.appendChild(box);
+  }
+
+  const warnings = (diag && diag.warnings) || [];
+  if (!warnings.length) { box.innerHTML = ''; box.style.display = 'none'; return; }
+
+  box.style.display = '';
+  box.innerHTML = warnings.map(w => {
+    const btn = w.suggestion
+      ? `<button class="rec-diag-btn" onclick="retryRecommend('${escapeHTML(w.suggestion)}')">${escapeHTML(w.suggestion_label || '다시 시도')}</button>`
+      : '';
+    return `<div class="rec-diag-item">
+      <div class="rec-diag-msg">${escapeHTML(w.message || '')}</div>
+      ${btn}
+    </div>`;
+  }).join('');
+}
+
+/* 사용자가 명시적으로 고른 경우에만 조건을 완화해 재요청한다 */
+async function retryRecommend(option) {
+  const base = window.__lastRecommendReq;
+  if (!base) return;
+  const payload = { ...base };
+
+  if (option === 'allow_other_departments') {
+    payload.allow_other_departments = true;
+  } else if (option === 'relax_requested_constraints') {
+    payload.free_days = [];
+    payload.time_preference = 'any';
+    payload.start_hour = 9;
+  }
+
+  const box = document.getElementById('recDiagBox');
+  if (box) box.innerHTML = '<div class="rec-diag-item"><div class="rec-diag-msg">다시 추천받는 중…</div></div>';
+
+  try {
+    const res = await api.recommend(payload);
+    const plans = (res.data && res.data.plans) ? res.data.plans : [];
+    window.__lastRecId = (res.data && res.data.recommendation_id) || null;
+    window.__lastRecommendReq = payload;
+    PLANS = plans.map(_apiPlanToLocal);
+    while (PLANS.length < 3) {
+      PLANS.push({ tag:'과목 없음', off:[], reason:'조건에 맞는 과목이 없습니다.', walk:[], courses:[] });
+    }
+    renderRecommendDiagnostics((res.data && res.data.diagnostics) || null);
+    if (typeof selectPlan === 'function') selectPlan(0);
+    showToast('조건을 완화해 다시 추천했습니다.');
+  } catch(e) {
+    if (box) box.innerHTML = `<div class="rec-diag-item"><div class="rec-diag-msg">재요청 실패: ${escapeHTML(e.message || '')}</div></div>`;
+  }
+}
+
+/* ────────────────────────────────────────────────────────
+   연결 모드 표시 — 서버 연결 / 로컬 데모를 사용자가 구분할 수 있어야 한다.
+   오프라인 폴백은 편의 기능이지만, 그 사실을 숨기면 사용자는 자기 데이터가
+   서버에 저장된 줄로 오해한다.
+─────────────────────────────────────────────────────── */
+const SYNC_BADGE_TEXT = {
+  synced: { label: '서버 동기화됨',   cls: 'ok',    title: '이수 이력이 서버에 저장됩니다. 다른 기기에서도 그대로 보입니다.' },
+  local:  { label: '로컬 데모 모드',  cls: 'local', title: '이 기기에만 저장됩니다. 서버에 반영되지 않으며 다른 기기에서는 보이지 않습니다.' },
+  error:  { label: '동기화 실패',     cls: 'err',   title: '서버 저장에 실패했습니다. 변경 내용은 이 기기에만 남아 있습니다.' },
+};
+
+function setSyncBadge(state) {
+  const info = SYNC_BADGE_TEXT[state] || SYNC_BADGE_TEXT.local;
+  document.querySelectorAll('.sync-badge').forEach(el => {
+    el.textContent = info.label;
+    el.title = info.title;
+    el.className = 'sync-badge ' + info.cls;
+  });
+  try { localStorage.setItem('sw_sync_state', state); } catch(e) {}
+}
 
 async function _initCampusData() {
   try {
