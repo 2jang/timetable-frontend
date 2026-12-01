@@ -5805,6 +5805,7 @@ footer {
   }
   /* 추천 진단 — 조건 미달 사유 + 사용자가 고르는 완화 버튼 */
   .rec-diag { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 16px; }
+  .main-layout > .rec-diag { grid-column: 1 / -1; margin: 0; }
   .rec-diag-item {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
     padding: 12px 14px; border-radius: 14px;
@@ -34183,8 +34184,9 @@ function renderRecommendDiagnostics(diag) {
     box = document.createElement('div');
     box.id = 'recDiagBox';
     box.className = 'rec-diag';
+    /* 시간표·사이드바와 같은 폭에 맞추려고 결과 영역(.main-layout) 맨 위 칸에 넣는다 */
     const anchor = host.querySelector('.main-layout');
-    if (anchor) host.insertBefore(box, anchor);
+    if (anchor) anchor.prepend(box);
     else host.appendChild(box);
   }
 
