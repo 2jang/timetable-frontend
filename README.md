@@ -1,5 +1,7 @@
 # 수원대 스마트 시간표 — 프론트엔드
 
+[![status](https://img.shields.io/endpoint?url=https%3A%2F%2Fstatus.2jang.dev%2Fapi%2Fbadge%3Fid%3Dtimetable-web%26label%3Dstatus%26up%3DOnline%26down%3DOffline%26colorUp%3D10b981%26colorDown%3Ddf484a&style=for-the-badge&logo=cloudflare&logoColor=white&labelColor=065f46)](https://status.2jang.dev)
+
 수원대학교 학생을 위한 시간표 자동 생성·졸업요건 분석·학사 관리 통합 SPA.  
 **단일 HTML 파일**로 동작하며, 별도 빌드/번들러 없이 브라우저에서 바로 실행됩니다.
 
